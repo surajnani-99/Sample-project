@@ -1,0 +1,57 @@
+trigger:
+  branches:
+    include:
+      - main
+
+variables:
+  # Replace these with pipeline variables or library variables in Azure DevOps as secrets
+  ACR_NAME: '<<your-acr-name>>'           # e.g. myacrname
+  RESOURCE_GROUP: '<<your-rg>>'          # e.g. rg-product-apps
+  CONTAINERAPPS_ENV_NAME: '<<containerapps-env>>'  # e.g. cae-product-env
+  SERVICE_APP_NAME: 'product-service'
+  IMAGE_TAG: '$(Build.BuildId)'
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+stages:
+- stage: Build
+  displayName: Build and publish image
+  jobs:
+  - job: Build
+    steps:
+    - task: Checkout@1
+
+    - task: Maven@3
+      inputs:
+        mavenPomFile: 'product-service/pom.xml'
+        goals: 'package'
+        options: '-DskipTests'
+      displayName: 'Maven package'
+
+    - task: Docker@2
+      displayName: 'Build and push image to ACR'
+      inputs:
+        containerRegistry: 'ACRServiceConnection'  # Create a service connection in Project settings -> Service connections
+        repository: '$(ACR_NAME)/product-service'
+        command: 'buildAndPush'
+        Dockerfile: 'product-service/Dockerfile'
+        tags: |
+          $(IMAGE_TAG)
+- stage: Deploy
+  displayName: Deploy to Azure Container Apps
+  dependsOn: Build
+  jobs:
+  - job: Deploy
+    steps:
+    - task: AzureCLI@2
+      displayName: 'Update Container App to new image'
+      inputs:
+        azureSubscription: 'AzureServiceConnection' # Use an ARM service connection
+        scriptType: 'bash'
+        scriptLocation: 'inlineScript'
+        inlineScript: |
+          IMAGE="$(ACR_NAME).azurecr.io/product-service:$(IMAGE_TAG)"
+          echo "Updating container app to image $IMAGE"
+          az account show
+          az containerapp update             --name $(SERVICE_APP_NAME)             --resource-group $(RESOURCE_GROUP)             --image $IMAGE             --environment $(CONTAINERAPPS_ENV_NAME)
